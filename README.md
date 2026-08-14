@@ -23,23 +23,19 @@ Small hotspot operators in Kenya — hostels, apartment blocks, busy streets —
 ## Architecture
 
 ```
-┌─────────────┐        RADIUS (UDP 1812/1813)       ┌──────────────┐
-│  MikroTik    │ ───────────────────────────────────▶│  FreeRADIUS   │
-│  Hotspot AP  │◀─────────────────────────────────── │  + PostgreSQL │
-└─────────────┘         Access-Accept/Reject          └──────┬───────┘
-                                                               │
-                                                        radcheck / radusergroup
-                                                               │
-┌─────────────┐        M-Pesa STK Push callback      ┌────────▼───────┐
-│   Customer   │ ────────────────────────────────────▶│    Django      │
-│   (phone)    │                                       │  (app logic)   │
-└─────────────┘                                       └────────┬───────┘
-                                                               │
-                                                        Celery Beat (expiry)
-                                                               │
-                                                        ┌───────▼───────┐
-                                                        │     Redis      │
-                                                        └────────────────┘
+[Customer Device]
+      | WiFi / PPPoE dial-in
+      v
+[MikroTik RB941/RB951/hEX/CCR]  <--UDP 1812-->  [FreeRADIUS 3.x]
+      | captive portal / pppoe-server                    |
+      v                                          [PostgreSQL 16]
+[tiwi-hub.onrender.com]  <--------------------> (shared DB)
+      | Django on Render                                  |
+      |                                          [Celery Worker]
+[M-Pesa Daraja API / PayHero]                   [Celery Beat]
+      | STK Push + Callback                      (expire vouchers every 5 min)
+      v
+[radcheck table] → FreeRADIUS → MikroTik grants access
 ```
 
 **Key design principle:** Django never calls the MikroTik RouterOS API directly. The router pulls authentication and session policy from FreeRADIUS over standard RADIUS protocol (UDP). Django's only job is writing session state into `radcheck`/`radusergroup` on successful payment and cleaning up on expiry — this keeps the billing logic decoupled from any single router vendor or firmware version.
